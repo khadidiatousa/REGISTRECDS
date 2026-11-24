@@ -1,5 +1,5 @@
-streamlit>=1.38
+streamlit>=1.50,<2
 pandas>=2.0
 python-dotenv>=1.0
-supabase>=2.0
+supabase>=2.10,<3
 psycopg2-binary>=2.9

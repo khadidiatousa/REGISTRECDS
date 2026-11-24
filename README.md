@@ -1,58 +1,74 @@
-# Registres Santé — Streamlit + Supabase
+# Registres numériques de santé
 
-## Ce que contient cette version
-- Authentification Supabase e-mail / mot de passe.
-- Initialisation du schéma Supabase par `bootstrap.py` depuis un poste de confiance.
-- Création initiale de l'administrateur à partir des variables `.env`.
-- Gestion des postes et création de comptes agents par l'administrateur.
-- Affectation d'un agent à un poste et à une liste de registres autorisés.
-- 11 formulaires indépendants, basés sur les PDF de registres Sénégal version 2018 fournis : consultation générale, CPN, CPoN, accouchements, PF, enfants malades 0–14, enfants sains 0–59 mois, CREN, décès, laboratoire, hospitalisation.
-- Une table dédiée `reg_<code>` par registre ; contenu propre au formulaire conservé dans JSONB.
-- RLS et journal d'audit des insertions/modifications/suppressions.
+Application Streamlit + Supabase pour la saisie et le suivi des registres des postes de santé
+(11 registres basés sur les modèles Sénégal 2018 : consultation générale, CPN, CPoN, accouchements, PF,
+enfants malades 0–14 ans, enfants sains 0–59 mois, CREN, décès, laboratoire, hospitalisation).
 
-## Installation Windows / PowerShell
+## Rôles
 
-1. Place le dossier du projet dans `C:\Users\...\PycharmProjects\registrenumerique`.
-2. Active ton environnement Python 3.13 :
+| Rôle | Affectation requise | Droits |
+|---|---|---|
+| Administrateur | — | Gère programmes, postes, comptes ; consulte tous les registres (lecture seule) et le journal d'audit. |
+| Chef de programme | Programme | Consulte les registres de son programme dans tous les postes (lecture seule). |
+| Chef de poste | Poste | Consulte tous les registres de son poste (lecture seule). |
+| Agent de programme | Poste + programme + registres | Saisit, modifie et supprime les fiches de son poste, pour les registres attribués **et** rattachés à son programme. |
+
+## Structure
+
+```
+app.py                  Point d'entrée : connexion et routage selon le rôle
+core/
+  config.py             Variables d'environnement et constantes
+  auth.py               Clients Supabase, session, contrôle des rôles
+  repository.py         Requêtes de données
+  forms.py              Génération des formulaires à partir des définitions
+  registres.py          Vues de consultation et de saisie
+  ui.py                 Composants d'interface communs
+views/                  Un espace par rôle (admin, chef_programme, chef_poste, agent)
+register_definitions.py Définition des champs des 11 registres
+initialisation.py       Création / mise à jour du schéma, RLS, audit et compte admin
+.streamlit/config.toml  Thème et options Streamlit
+```
+
+## Installation (Windows / PowerShell)
+
+1. Créer et activer l'environnement (Python 3.11 à 3.13) :
    ```powershell
-   .env313\Scripts\Activate.ps1
-   ```
-3. Installe les dépendances :
-   ```powershell
+   python -m venv venv
+   .\venv\Scripts\Activate.ps1
    python -m pip install -r requirements.txt
    ```
-4. Copie `.env.example` vers `.env` puis renseigne les variables :
-   - `SUPABASE_URL` et `SUPABASE_ANON_KEY` depuis Supabase > Project Settings > API.
-   - `SUPABASE_DB_URL` depuis Supabase > Project Settings > Database > Connection string (URI), avec le mot de passe DB.
-   - `SUPABASE_SERVICE_ROLE_KEY` ou la clé secrète serveur depuis les paramètres API. Elle reste uniquement dans `.env` côté serveur.
-   - `ADMIN_EMAIL`, `ADMIN_PASSWORD` (au moins 14 caractères, unique) et `ADMIN_NAME`.
-5. Lance une seule fois l'initialisation :
+2. Copier `.env.example` vers `.env` et renseigner :
+   - `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` (Supabase › Project Settings › API) ;
+   - `SUPABASE_DB_URL` (Supabase › Project Settings › Database › Connection string URI) ;
+   - `ADMIN_EMAIL`, `ADMIN_PASSWORD` (14 caractères minimum), `ADMIN_NAME`.
+3. Initialiser la base (idempotent, à relancer après chaque mise à jour du code) :
    ```powershell
-   python bootstrap.py
+   python initialisation.py
    ```
-   Ce script crée les tables, les politiques RLS et le premier compte administrateur. Ne l'exécute que depuis un environnement de confiance.
-6. Lance Streamlit :
+4. Lancer l'application puis ouvrir http://localhost:8501 :
    ```powershell
    python -m streamlit run app.py
    ```
-7. Ouvre `http://localhost:8501` et connecte-toi avec `ADMIN_EMAIL` et `ADMIN_PASSWORD`.
 
 ## Premier usage
-1. Connecte-toi comme administrateur.
-2. Onglet « Postes de santé » : crée les postes.
-3. Onglet « Utilisateurs » : crée les comptes agents, choisis leur poste et leurs registres autorisés.
-4. L'agent se connecte avec ses propres identifiants et ne voit que les registres attribués à son poste.
 
-## Sécurité impérative
-- Ne partage jamais `.env`, la clé `SUPABASE_SERVICE_ROLE_KEY`, la chaîne PostgreSQL ni le mot de passe DB.
-- N'ajoute pas `.env` à Git ou à une archive publique.
-- La clé serveur est utilisée seulement par le processus Python Streamlit / bootstrap, jamais envoyée au navigateur.
-- Le schéma RLS fourni est une base de travail à auditer. Tester les rôles admin/agent, les tentatives d'accès inter-postes, l'export, les mises à jour, les sauvegardes et la restauration avant données réelles.
-- Les données de santé sont particulièrement sensibles. Confirmer les exigences réglementaires sénégalaises, la gouvernance, les habilitations, la conservation, les sauvegardes chiffrées, le contrôle d'accès, la traçabilité et l'hébergement autorisé avec les responsables compétents avant mise en production.
-- Cette version ne remplace pas une validation clinique des formulaires. Les champs ont été structurés à partir des PDF reçus ; comparer chaque écran au registre officiel et faire valider par les responsables de santé avant toute saisie réelle.
+1. Se connecter avec le compte administrateur.
+2. Créer les **programmes** et leur rattacher des registres.
+3. Créer les **postes de santé**.
+4. Créer les **comptes** : rôle, poste, programme et, pour les agents, registres attribués.
 
-## Limites connues à traiter avant production
-- Les formulaires enfants sains et CPoN ont des séquences de visites / âges multiples : cette première version les capture sous forme de zones structurées à compléter ; une interface répétable par visite et un suivi longitudinal devront être ajoutés.
-- Le calcul automatique des indicateurs mensuels et des statistiques de district n'est pas encore validé.
-- Le flux de mot de passe oublié, la désactivation / réinitialisation des comptes, l'export réglementé, les sauvegardes et la revue de sécurité indépendante restent à mettre en place.
-- Les suppressions de fiches ne sont pas exposées dans l'interface.
+## Sécurité
+
+- Les agents utilisent la clé ANON + leur jeton : toutes leurs opérations passent par les politiques RLS.
+- La clé `SUPABASE_SERVICE_ROLE_KEY` contourne le RLS ; elle n'est utilisée que côté serveur Streamlit
+  (administration et consultations des chefs) et ne doit jamais être publiée.
+- Un déclencheur empêche de modifier l'auteur, le poste ou la date de création d'une fiche.
+- Chaque création, modification et suppression de fiche est tracée dans `audit_logs` (sans données médicales).
+- Ne jamais versionner `.env`. Voir [TESTS_AVANT_PRODUCTION.md](TESTS_AVANT_PRODUCTION.md) avant toute donnée réelle.
+
+## Note de migration
+
+`initialisation.py` reprend les tables existantes (`posts`, `profiles`, `user_register_access`, `reg_<code>`),
+supprime les anciennes politiques des tables de registres et installe les nouvelles. Les anciens scripts
+`bootstrap.py` / `schema.sql` (modèle admin/agent) sont retirés : ne plus les exécuter.

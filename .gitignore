@@ -1,7 +1,14 @@
+# Secrets
 .env
+.streamlit/secrets.toml
+
+# Environnements Python
 .venv/
 venv*/
 __pycache__/
 *.py[cod]
-.streamlit/secrets.toml
+
+# IDE / système
+.idea/
+.vscode/
 .DS_Store

@@ -1,3 +1,7 @@
+"""Initialisation / mise à jour du schéma Supabase et du compte administrateur.
+
+À exécuter depuis un poste de confiance : python initialisation.py (idempotent).
+"""
 import os
 import re
 import psycopg2
@@ -28,6 +32,8 @@ def verifier_configuration():
     missing = [name for name, value in variables.items() if not value]
     if missing:
         raise RuntimeError("Variables manquantes dans .env : " + ", ".join(missing))
+    if len(ADMIN_PASSWORD) < 14:
+        raise RuntimeError("ADMIN_PASSWORD doit contenir au moins 14 caractères.")
     if not REGISTERS:
         raise RuntimeError("Aucun registre trouvé dans register_definitions.py.")
     for code in REGISTERS:
@@ -182,6 +188,51 @@ def initialiser_tables():
                 GRANT EXECUTE ON FUNCTION public.current_user_program_id() TO authenticated;
                 GRANT EXECUTE ON FUNCTION public.current_user_role() TO authenticated;
                 GRANT EXECUTE ON FUNCTION public.user_has_register_access(TEXT) TO authenticated;
+
+                -- Journal d'audit : qui a fait quoi, sans copier le contenu médical.
+                CREATE TABLE IF NOT EXISTS public.audit_logs (
+                    id BIGSERIAL PRIMARY KEY,
+                    actor_id UUID,
+                    post_id UUID,
+                    table_name TEXT NOT NULL,
+                    record_id UUID,
+                    action TEXT NOT NULL,
+                    occurred_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    details JSONB NOT NULL DEFAULT '{}'::jsonb
+                );
+                CREATE INDEX IF NOT EXISTS audit_logs_occurred_at_idx ON public.audit_logs (occurred_at DESC);
+                ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
+                DROP POLICY IF EXISTS audit_admin_read ON public.audit_logs;
+                REVOKE ALL ON public.audit_logs FROM anon, authenticated;
+                GRANT ALL ON public.audit_logs TO service_role;
+                GRANT USAGE, SELECT ON SEQUENCE public.audit_logs_id_seq TO service_role;
+
+                CREATE OR REPLACE FUNCTION public.log_register_change()
+                RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
+                AS $$
+                DECLARE rid UUID; pid UUID;
+                BEGIN
+                    IF TG_OP = 'DELETE' THEN rid := OLD.id; pid := OLD.post_id;
+                    ELSE rid := NEW.id; pid := NEW.post_id; END IF;
+                    INSERT INTO public.audit_logs (actor_id, post_id, table_name, record_id, action)
+                    VALUES ((SELECT auth.uid()), pid, TG_TABLE_NAME, rid, TG_OP);
+                    IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+                    RETURN NEW;
+                END;
+                $$;
+
+                -- Empêche de réattribuer une fiche (auteur, poste, date de création) lors d'une modification.
+                CREATE OR REPLACE FUNCTION public.protect_register_row()
+                RETURNS TRIGGER LANGUAGE plpgsql SET search_path = ''
+                AS $$
+                BEGIN
+                    NEW.created_by := OLD.created_by;
+                    NEW.post_id := OLD.post_id;
+                    NEW.created_at := OLD.created_at;
+                    NEW.updated_at := now();
+                    RETURN NEW;
+                END;
+                $$;
             """)
 
             for code in REGISTERS:
@@ -197,7 +248,24 @@ def initialiser_tables():
                     );
                 """).format(sql.Identifier(table_name)))
 
-                cursor.execute(sql.SQL("ALTER TABLE public.{} ENABLE ROW LEVEL SECURITY;").format(sql.Identifier(table_name)))
+                ident = sql.Identifier(table_name)
+                cursor.execute(sql.SQL("""
+                    ALTER TABLE public.{t} ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+                    CREATE INDEX IF NOT EXISTS {idx} ON public.{t} (post_id, record_date DESC);
+                    DROP TRIGGER IF EXISTS {protect} ON public.{t};
+                    CREATE TRIGGER {protect} BEFORE UPDATE ON public.{t}
+                        FOR EACH ROW EXECUTE FUNCTION public.protect_register_row();
+                    DROP TRIGGER IF EXISTS {audit} ON public.{t};
+                    CREATE TRIGGER {audit} AFTER INSERT OR UPDATE OR DELETE ON public.{t}
+                        FOR EACH ROW EXECUTE FUNCTION public.log_register_change();
+                """).format(
+                    t=ident,
+                    idx=sql.Identifier(table_name + "_post_date_idx"),
+                    protect=sql.Identifier("protect_" + table_name),
+                    audit=sql.Identifier("audit_" + table_name),
+                ))
+
+                cursor.execute(sql.SQL("ALTER TABLE public.{} ENABLE ROW LEVEL SECURITY;").format(ident))
 
                 # Supprime toutes les anciennes politiques de cette table :
                 # PostgreSQL combine les politiques permissives avec OR.
@@ -269,22 +337,32 @@ def initialiser_tables():
             cursor.execute("NOTIFY pgrst, 'reload schema';")
 
     print("Tables principales et hiérarchie créées/mises à jour.")
-    print("Politiques RLS des agents configurées.")
+    print("Politiques RLS des agents, journal d'audit et protections configurés.")
+
+def trouver_utilisateur(sb, email):
+    """Recherche un compte Auth par e-mail en parcourant toutes les pages."""
+    email = email.strip().lower()
+    page = 1
+    while True:
+        users = sb.auth.admin.list_users(page=page, per_page=1000)
+        for user in users:
+            if (user.email or "").lower() == email:
+                return user
+        if len(users) < 1000:
+            return None
+        page += 1
+
 
 def creer_administrateur():
     verifier_configuration()
     sb = create_client(SUPABASE_URL, SUPABASE_KEY)
-    users = sb.auth.admin.list_users()
-    existing = next(
-        (user for user in users if user.email and user.email.lower() == ADMIN_EMAIL.lower()),
-        None
-    )
+    existing = trouver_utilisateur(sb, ADMIN_EMAIL)
     if existing:
         user_id = existing.id
         print("Compte administrateur Auth déjà existant.")
     else:
         result = sb.auth.admin.create_user({
-            "email": ADMIN_EMAIL,
+            "email": ADMIN_EMAIL.strip().lower(),
             "password": ADMIN_PASSWORD,
             "email_confirm": True,
             "user_metadata": {"display_name": ADMIN_NAME},
