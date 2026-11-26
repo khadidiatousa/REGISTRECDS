@@ -32,8 +32,6 @@ def verifier_configuration():
     missing = [name for name, value in variables.items() if not value]
     if missing:
         raise RuntimeError("Variables manquantes dans .env : " + ", ".join(missing))
-    if len(ADMIN_PASSWORD) < 14:
-        raise RuntimeError("ADMIN_PASSWORD doit contenir au moins 14 caractères.")
     if not REGISTERS:
         raise RuntimeError("Aucun registre trouvé dans register_definitions.py.")
     for code in REGISTERS:
@@ -77,6 +75,11 @@ def initialiser_tables():
                 );
                 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
                 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS program_id UUID REFERENCES public.programs(id) ON DELETE SET NULL;
+                -- Mot de passe provisoire : changement obligatoire à la première connexion.
+                ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT FALSE;
+                UPDATE public.profiles p SET must_change_password = TRUE
+                FROM auth.users u
+                WHERE u.id = p.id AND u.last_sign_in_at IS NULL AND p.role <> 'admin';
                 ALTER TABLE public.profiles ALTER COLUMN role SET DEFAULT 'agent_programme';
 
                 -- Supprime l'ancienne contrainte role (qui n'acceptait que admin/agent).
@@ -361,6 +364,8 @@ def creer_administrateur():
         user_id = existing.id
         print("Compte administrateur Auth déjà existant.")
     else:
+        if len(ADMIN_PASSWORD) < 14:
+            raise RuntimeError("ADMIN_PASSWORD doit contenir au moins 14 caractères pour créer le compte.")
         result = sb.auth.admin.create_user({
             "email": ADMIN_EMAIL.strip().lower(),
             "password": ADMIN_PASSWORD,

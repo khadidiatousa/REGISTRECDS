@@ -94,7 +94,7 @@ def load_profile(client: Client) -> dict | None:
     try:
         profile = (
             client.table("profiles")
-            .select("id,display_name,role,post_id,program_id,is_active")
+            .select("id,display_name,role,post_id,program_id,is_active,must_change_password")
             .eq("id", uid)
             .single()
             .execute()
@@ -117,3 +117,19 @@ def require_role(*allowed_roles: str) -> tuple[Client, dict]:
         st.error("Vous n'êtes pas autorisé à accéder à cet espace.")
         st.stop()
     return client, profile
+
+
+def change_own_password(new_password: str) -> None:
+    """Change le mot de passe de l'utilisateur connecté puis lève l'obligation de changement."""
+    client = get_client()
+    client.auth.update_user({"password": new_password})
+    session = client.auth.get_session()
+    if session is not None:
+        st.session_state.tokens = {
+            "access_token": session.access_token,
+            "refresh_token": session.refresh_token,
+        }
+    # La table profiles n'est pas modifiable par les utilisateurs (RLS) : mise à jour côté serveur.
+    admin_client().table("profiles").update({"must_change_password": False}).eq(
+        "id", st.session_state.user_id
+    ).execute()

@@ -22,6 +22,32 @@ def register_label(code: str) -> str:
     return REGISTERS[code]["label"]
 
 
+def delete_zone(key: str, label: str, blockers: list[str], on_delete) -> None:
+    """Zone de suppression avec confirmation explicite ; bloquée si des dépendances existent."""
+    with st.expander(f"Supprimer {label}", icon=":material/delete:"):
+        if blockers:
+            st.warning("Suppression impossible : " + " ; ".join(blockers) + ". Désactivez-le plutôt.")
+            return
+        st.warning("Cette suppression est définitive.")
+        confirm = st.checkbox("Je confirme la suppression définitive", key=f"{key}_confirm")
+        if st.button("Supprimer", type="primary", disabled=not confirm, key=f"{key}_delete"):
+            try:
+                on_delete()
+            except Exception as exc:
+                show_error("Suppression impossible.", exc)
+            else:
+                flash("Suppression effectuée.")
+                st.rerun()
+
+
+def records_count(column: str, value: str) -> int:
+    """Nombre total de fiches (tous registres) liées à un poste ou à un auteur."""
+    total = 0
+    for code in REGISTERS:
+        total += admin.table(repo.table_name(code)).select("id", count="exact").eq(column, value).limit(1).execute().count or 0
+    return total
+
+
 try:
     posts = repo.list_posts(admin)
     programs = repo.list_programs(admin)
@@ -119,6 +145,13 @@ with tab_programs:
                 except Exception as exc:
                     show_error("Mise à jour du programme impossible.", exc)
 
+        linked_users = sum(1 for u in users if u.get("program_id") == program_id)
+        delete_zone(
+            f"del_program_{program_id}", "ce programme",
+            [f"{linked_users} compte(s) rattaché(s)"] if linked_users else [],
+            lambda: admin.table("programs").delete().eq("id", program_id).execute(),
+        )
+
 # --- Postes de santé ----------------------------------------------------------------------
 with tab_posts:
     with st.expander("Créer un poste de santé", icon=":material/add:", expanded=not posts):
@@ -176,6 +209,21 @@ with tab_posts:
                 except Exception as exc:
                     show_error("Modification du poste impossible.", exc)
 
+        blockers = []
+        linked_users = sum(1 for u in users if u.get("post_id") == post_id)
+        if linked_users:
+            blockers.append(f"{linked_users} compte(s) affecté(s)")
+        try:
+            n_records = records_count("post_id", post_id)
+        except Exception:
+            n_records = 0
+        if n_records:
+            blockers.append(f"{n_records} fiche(s) de registre enregistrée(s)")
+        delete_zone(
+            f"del_post_{post_id}", "ce poste", blockers,
+            lambda: admin.table("posts").delete().eq("id", post_id).execute(),
+        )
+
 
 # --- Utilisateurs -------------------------------------------------------------------------
 def validate_assignment(role: str, post_id, program_id, codes: list[str]) -> str | None:
@@ -223,7 +271,10 @@ with tab_users:
             c1, c2 = st.columns(2)
             email = c1.text_input("Adresse e-mail *")
             display = c2.text_input("Nom complet *")
-            password = c1.text_input(f"Mot de passe provisoire * ({MIN_PASSWORD_LENGTH} caractères minimum)", type="password")
+            password = c1.text_input(
+                f"Mot de passe provisoire * ({MIN_PASSWORD_LENGTH} caractères minimum)", type="password",
+                help="L'utilisateur devra le remplacer lors de sa première connexion.",
+            )
             role = c2.selectbox("Rôle *", list(ROLES), format_func=ROLES.get)
             post_id = c1.selectbox("Poste de santé", post_options, format_func=post_label)
             program_id = c2.selectbox("Programme", program_options, format_func=program_label)
@@ -249,6 +300,7 @@ with tab_users:
                     uid = created.user.id
                     admin.table("profiles").upsert({
                         "id": uid, "display_name": display.strip(), "role": role, "is_active": True,
+                        "must_change_password": True,
                         **normalized_assignment(role, post_id, program_id),
                     }).execute()
                     repo.set_user_registers(admin, uid, codes if role == "agent_programme" else [])
@@ -304,7 +356,7 @@ with tab_users:
                 default=current_codes, format_func=register_label,
             )
             new_password = st.text_input(
-                "Nouveau mot de passe (laisser vide pour ne pas changer)", type="password"
+                "Nouveau mot de passe provisoire (laisser vide pour ne pas changer)", type="password"
             )
             active = st.toggle("Compte actif", value=bool(target.get("is_active", True)))
             save = st.form_submit_button("Mettre à jour le compte", type="primary")
@@ -327,10 +379,28 @@ with tab_users:
                     repo.set_user_registers(admin, user_id, new_codes if new_role == "agent_programme" else [])
                     if new_password:
                         admin.auth.admin.update_user_by_id(user_id, {"password": new_password})
+                        # Mot de passe défini par l'admin = provisoire, sauf pour son propre compte.
+                        if user_id != me["id"]:
+                            admin.table("profiles").update({"must_change_password": True}).eq("id", user_id).execute()
                     flash("Compte mis à jour.")
                     st.rerun()
                 except Exception as exc:
                     show_error("Modification du compte impossible.", exc)
+
+        blockers = []
+        if user_id == me["id"]:
+            blockers.append("vous ne pouvez pas supprimer votre propre compte")
+        else:
+            try:
+                n_records = records_count("created_by", user_id)
+            except Exception:
+                n_records = 0
+            if n_records:
+                blockers.append(f"{n_records} fiche(s) saisie(s) par ce compte")
+        delete_zone(
+            f"del_user_{user_id}", "ce compte", blockers,
+            lambda: admin.auth.admin.delete_user(user_id),
+        )
 
 # --- Registres (lecture seule) ------------------------------------------------------------
 with tab_registers:
