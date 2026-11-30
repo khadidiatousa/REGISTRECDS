@@ -56,6 +56,10 @@ def initialiser_tables():
                 ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS address TEXT;
                 ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS district TEXT;
                 ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
+                -- Type de structure sanitaire : poste de santé ou centre de santé.
+                ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS type TEXT NOT NULL DEFAULT 'poste';
+                ALTER TABLE public.posts DROP CONSTRAINT IF EXISTS posts_type_check;
+                ALTER TABLE public.posts ADD CONSTRAINT posts_type_check CHECK (type IN ('poste', 'centre'));
 
                 CREATE TABLE IF NOT EXISTS public.programs (
                     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -116,6 +120,21 @@ def initialiser_tables():
                     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                     UNIQUE(program_id, register_code)
                 );
+
+                -- Un chef de programme dispose de tous les registres de son programme.
+                DELETE FROM public.user_register_access ura
+                USING public.profiles p
+                WHERE ura.user_id = p.id AND p.role = 'chef_programme'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM public.program_register_access pra
+                      WHERE pra.program_id = p.program_id AND pra.register_code = ura.register_code
+                  );
+                INSERT INTO public.user_register_access (user_id, register_code)
+                SELECT p.id, pra.register_code
+                FROM public.profiles p
+                JOIN public.program_register_access pra ON pra.program_id = p.program_id
+                WHERE p.role = 'chef_programme'
+                ON CONFLICT DO NOTHING;
 
                 CREATE OR REPLACE FUNCTION public.current_user_post_id()
                 RETURNS UUID LANGUAGE SQL STABLE SECURITY DEFINER

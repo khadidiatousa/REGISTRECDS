@@ -16,7 +16,7 @@ inject_css()
 ROLE_PAGES = {
     "admin": ("views/admin.py", "Administration", ":material/admin_panel_settings:"),
     "chef_programme": ("views/chef_programme.py", "Suivi du programme", ":material/monitoring:"),
-    "chef_poste": ("views/chef_poste.py", "Supervision du poste", ":material/local_hospital:"),
+    "chef_poste": ("views/chef_poste.py", "Supervision de la structure", ":material/local_hospital:"),
     "agent_programme": ("views/agent.py", "Saisie des registres", ":material/edit_note:"),
 }
 
@@ -26,7 +26,7 @@ def login_page() -> None:
     with center:
         st.markdown(f"<h1 style='text-align:center'>{APP_ICON}</h1>", unsafe_allow_html=True)
         st.markdown(f"<h2 style='text-align:center'>{APP_NAME}</h2>", unsafe_allow_html=True)
-        st.caption("Plateforme de gestion et de suivi des registres des postes de santé.")
+        st.caption("Plateforme de gestion et de suivi des registres des postes et centres de santé.")
         with st.form("login_form"):
             email = st.text_input("Adresse e-mail", autocomplete="email")
             password = st.text_input("Mot de passe", type="password", autocomplete="current-password")

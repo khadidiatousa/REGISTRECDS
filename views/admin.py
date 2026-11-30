@@ -1,4 +1,4 @@
-"""Espace ADMINISTRATEUR : programmes, postes, comptes, consultation et journal d'audit.
+"""Espace ADMINISTRATEUR : programmes, structures de santé, comptes, consultation et journal d'audit.
 
 L'administrateur ne crée, ne modifie ni ne supprime de fiches de registre : les suppressions
 de fiches sont approuvées par les chefs de programme.
@@ -9,7 +9,7 @@ import streamlit as st
 from core import repository as repo
 from core.auth import admin_client, require_role
 from core.comptes import delete_zone, records_count, register_label, user_management
-from core.config import ROLES
+from core.config import FACILITY_TYPES, ROLES
 from core.registres import read_only_registers
 from core.ui import flash, format_datetime, page_header, show_error, table
 from register_definitions import REGISTERS
@@ -17,7 +17,7 @@ from register_definitions import REGISTERS
 _, me = require_role("admin")
 admin = admin_client()
 
-page_header("Administration", "Gestion des programmes, des postes de santé et des comptes utilisateurs.")
+page_header("Administration", "Gestion des programmes, des structures de santé (postes et centres) et des comptes.")
 
 
 try:
@@ -28,14 +28,14 @@ except Exception as exc:
     show_error("Chargement des référentiels impossible. Avez-vous exécuté initialisation.py ?", exc)
     st.stop()
 
-post_names = {p["id"]: p["name"] for p in posts}
+post_names = repo.facility_names(posts)
 program_names = {p["id"]: p["name"] for p in programs}
 user_names = {u["id"]: u.get("display_name") or "" for u in users}
 
 tab_overview, tab_programs, tab_posts, tab_users, tab_registers, tab_audit = st.tabs([
     ":material/dashboard: Vue d'ensemble",
     ":material/category: Programmes",
-    ":material/local_hospital: Postes de santé",
+    ":material/local_hospital: Structures de santé",
     ":material/group: Utilisateurs",
     ":material/table_view: Registres",
     ":material/history: Journal d'audit",
@@ -45,7 +45,7 @@ tab_overview, tab_programs, tab_posts, tab_users, tab_registers, tab_audit = st.
 with tab_overview:
     cols = st.columns(4)
     cols[0].metric("Programmes actifs", sum(1 for p in programs if p["is_active"]))
-    cols[1].metric("Postes actifs", sum(1 for p in posts if p["is_active"]))
+    cols[1].metric("Structures actives", sum(1 for p in posts if p["is_active"]))
     cols[2].metric("Comptes actifs", sum(1 for u in users if u["is_active"]))
     try:
         counts = {code: repo.count_records(admin, code) for code in REGISTERS}
@@ -77,6 +77,7 @@ with tab_programs:
                 try:
                     created = admin.table("programs").insert({"name": name.strip(), "is_active": True}).execute().data[0]
                     repo.set_program_registers(admin, created["id"], codes)
+                    repo.sync_program_chefs(admin, created["id"])
                     flash("Programme créé.")
                     st.rerun()
                 except Exception as exc:
@@ -112,6 +113,7 @@ with tab_programs:
                 try:
                     admin.table("programs").update({"name": new_name.strip(), "is_active": active}).eq("id", program_id).execute()
                     repo.set_program_registers(admin, program_id, new_codes)
+                    repo.sync_program_chefs(admin, program_id)
                     flash("Programme mis à jour.")
                     st.rerun()
                 except Exception as exc:
@@ -124,62 +126,76 @@ with tab_programs:
             lambda: admin.table("programs").delete().eq("id", program_id).execute(),
         )
 
-# --- Postes de santé ----------------------------------------------------------------------
+# --- Structures de santé (postes et centres) ----------------------------------------------------------------------
 with tab_posts:
-    with st.expander("Créer un poste de santé", icon=":material/add:", expanded=not posts):
+    with st.expander("Créer une structure de santé", icon=":material/add:", expanded=not posts):
         with st.form("admin_create_post", clear_on_submit=True):
             c1, c2 = st.columns(2)
-            post_name = c1.text_input("Nom du poste *")
-            district = c2.text_input("District sanitaire")
+            post_name = c1.text_input("Nom de la structure *")
+            post_type = c2.selectbox("Type *", list(FACILITY_TYPES), format_func=FACILITY_TYPES.get)
+            district = c1.text_input("District sanitaire")
             address = st.text_area("Adresse", height=80)
-            submitted = st.form_submit_button("Créer le poste", type="primary")
+            submitted = st.form_submit_button("Créer la structure", type="primary")
         if submitted:
             if not post_name.strip():
-                st.error("Le nom du poste est obligatoire.")
+                st.error("Le nom de la structure est obligatoire.")
             else:
                 try:
                     admin.table("posts").insert({
-                        "name": post_name.strip(), "district": district.strip(),
+                        "name": post_name.strip(), "type": post_type, "district": district.strip(),
                         "address": address.strip(), "is_active": True,
                     }).execute()
-                    flash("Poste de santé créé.")
+                    flash(f"{FACILITY_TYPES[post_type]} créé.")
                     st.rerun()
                 except Exception as exc:
-                    show_error("Création du poste impossible (nom déjà utilisé ?).", exc)
+                    show_error("Création de la structure impossible (nom déjà utilisé ?).", exc)
 
     if not posts:
-        st.info("Aucun poste de santé pour le moment.")
+        st.info("Aucune structure de santé pour le moment.")
     else:
         table([
             {
-                "Poste": p["name"], "District": p.get("district") or "", "Adresse": p.get("address") or "",
+                "Structure": p["name"], "Type": FACILITY_TYPES.get(p.get("type") or "poste", ""),
+                "District": p.get("district") or "", "Adresse": p.get("address") or "",
                 "Statut": "Actif" if p["is_active"] else "Inactif", "Créé le": format_datetime(p["created_at"]),
             }
             for p in posts
         ])
-        st.subheader("Modifier un poste")
-        post_id = st.selectbox("Poste", list(post_names), format_func=post_names.get, key="post_choice")
+        type_filter = st.segmented_control(
+            "Filtrer par type", list(FACILITY_TYPES), format_func=FACILITY_TYPES.get, key="post_type_filter"
+        )
+        st.subheader("Modifier une structure")
+        post_choices = [p["id"] for p in posts if not type_filter or (p.get("type") or "poste") == type_filter]
+        if not post_choices:
+            st.info("Aucune structure de ce type : toutes les structures sont proposées.")
+            post_choices = [p["id"] for p in posts]
+        post_id = st.selectbox("Structure", post_choices, format_func=post_names.get, key="post_choice")
         chosen = next(p for p in posts if p["id"] == post_id)
         with st.form(f"admin_edit_post_{post_id}"):
             c1, c2 = st.columns(2)
-            new_name = c1.text_input("Nom du poste *", value=chosen.get("name") or "")
-            new_district = c2.text_input("District", value=chosen.get("district") or "")
+            new_name = c1.text_input("Nom de la structure *", value=chosen.get("name") or "")
+            types = list(FACILITY_TYPES)
+            new_type = c2.selectbox(
+                "Type *", types, format_func=FACILITY_TYPES.get,
+                index=types.index(chosen.get("type")) if chosen.get("type") in types else 0,
+            )
+            new_district = c1.text_input("District", value=chosen.get("district") or "")
             new_address = st.text_area("Adresse", value=chosen.get("address") or "", height=80)
-            active = st.toggle("Poste actif", value=bool(chosen.get("is_active", True)))
+            active = st.toggle("Structure active", value=bool(chosen.get("is_active", True)))
             save = st.form_submit_button("Enregistrer", type="primary")
         if save:
             if not new_name.strip():
-                st.error("Le nom du poste est obligatoire.")
+                st.error("Le nom de la structure est obligatoire.")
             else:
                 try:
                     admin.table("posts").update({
-                        "name": new_name.strip(), "district": new_district.strip(),
+                        "name": new_name.strip(), "type": new_type, "district": new_district.strip(),
                         "address": new_address.strip(), "is_active": active,
                     }).eq("id", post_id).execute()
-                    flash("Poste mis à jour.")
+                    flash("Structure mise à jour.")
                     st.rerun()
                 except Exception as exc:
-                    show_error("Modification du poste impossible.", exc)
+                    show_error("Modification de la structure impossible.", exc)
 
         blockers = []
         linked_users = sum(1 for u in users if u.get("post_id") == post_id)
@@ -192,7 +208,7 @@ with tab_posts:
         if n_records:
             blockers.append(f"{n_records} fiche(s) de registre enregistrée(s)")
         delete_zone(
-            f"del_post_{post_id}", "ce poste", blockers,
+            f"del_post_{post_id}", "cette structure", blockers,
             lambda: admin.table("posts").delete().eq("id", post_id).execute(),
         )
 
@@ -227,7 +243,7 @@ with tab_audit:
                 "Date": format_datetime(log["occurred_at"]),
                 "Action": actions.get(log["action"], log["action"]),
                 "Registre": labels_by_table.get(log["table_name"], log["table_name"]),
-                "Poste": post_names.get(log.get("post_id"), ""),
+                "Structure": post_names.get(log.get("post_id"), ""),
                 "Auteur": user_names.get(log.get("actor_id"), "Système / serveur"),
                 "Référence fiche": str(log.get("record_id") or "")[:8],
             }

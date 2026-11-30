@@ -3,7 +3,7 @@ from datetime import date, datetime, timezone
 
 from supabase import Client
 
-from core.config import MAX_RECORDS_DISPLAYED
+from core.config import FACILITY_TYPES, MAX_RECORDS_DISPLAYED
 from register_definitions import REGISTERS
 
 
@@ -16,10 +16,20 @@ def table_name(code: str) -> str:
 # --- Référentiels -------------------------------------------------------------------------
 
 def list_posts(client: Client, active_only: bool = False) -> list[dict]:
-    query = client.table("posts").select("id,name,district,address,is_active,created_at").order("name")
+    query = client.table("posts").select("id,name,type,district,address,is_active,created_at").order("name")
     if active_only:
         query = query.eq("is_active", True)
     return query.execute().data or []
+
+
+def facility_label(post: dict) -> str:
+    """Nom affiché d'une structure : « Nom (Centre de santé) »."""
+    kind = FACILITY_TYPES.get(post.get("type") or "poste", "Structure")
+    return f"{post['name']} ({kind})"
+
+
+def facility_names(posts: list[dict]) -> dict:
+    return {p["id"]: facility_label(p) for p in posts}
 
 
 def list_programs(client: Client, active_only: bool = False) -> list[dict]:
@@ -214,3 +224,14 @@ def review_deletion_request(client: Client, request: dict, reviewer_id: str, app
         "action": "DELETE_APPROVED",
         "details": {"request_id": request["id"], "requested_by": request.get("requested_by")},
     }).execute()
+
+
+def sync_program_chefs(client: Client, program_id: str) -> None:
+    """Attribue à chaque chef du programme l'ensemble des registres de ce programme."""
+    codes = program_register_codes(client, program_id)
+    chefs = (
+        client.table("profiles").select("id").eq("role", "chef_programme").eq("program_id", program_id)
+        .execute().data or []
+    )
+    for chef in chefs:
+        set_user_registers(client, chef["id"], codes)

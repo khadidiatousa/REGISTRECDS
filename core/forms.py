@@ -40,7 +40,7 @@ def render_field(field: dict, prefix: str, existing: dict | None = None):
     key, label = field["key"], field["label"]
     value = (existing or {}).get(key)
     kind = field.get("type", "text")
-    widget_key = f"{prefix}_{key}"
+    widget_key = f"{prefix}__f_{key}"
 
     if kind == "textarea":
         return st.text_area(label, value=str(value or ""), key=widget_key, height=80).strip()

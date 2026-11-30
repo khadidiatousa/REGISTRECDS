@@ -1,6 +1,6 @@
 """Espace CHEF DE PROGRAMME.
 
-- Consultation des registres du programme dans tous les postes ;
+- Consultation des registres du programme dans toutes les structures (postes et centres) ;
 - gestion des agents du programme (création, modification, suppression) ;
 - approbation des demandes de suppression de fiches.
 """
@@ -43,7 +43,7 @@ tab_registers, tab_users, tab_requests = st.tabs([
 ])
 
 with tab_registers:
-    st.caption("Consultation en lecture seule, tous postes confondus.")
+    st.caption("Consultation en lecture seule, toutes structures confondues (postes et centres).")
     read_only_registers(codes, key="chef_programme", post_filter=True)
 
 with tab_users:
@@ -56,7 +56,7 @@ def register_label(code: str) -> str:
 
 with tab_requests:
     try:
-        posts = {p["id"]: p["name"] for p in repo.list_posts(admin)}
+        posts = repo.facility_names(repo.list_posts(admin))
         users = {u["id"]: u.get("display_name") or "" for u in repo.list_profiles(admin)}
     except Exception as exc:
         show_error("Chargement des référentiels impossible.", exc)
@@ -72,7 +72,7 @@ with tab_requests:
                 f"**{register_label(request['register_code'])}** — {request.get('record_summary') or request['record_id'][:8]}"
             )
             c1.caption(
-                f"Poste : {posts.get(request.get('post_id'), '—')} · Demandée par "
+                f"Structure : {posts.get(request.get('post_id'), '—')} · Demandée par "
                 f"{users.get(request.get('requested_by'), '—')} le {format_datetime(request['created_at'])}"
             )
             c1.markdown(f"Motif : {request['reason']}")
@@ -106,7 +106,7 @@ with tab_requests:
                 "Décision": REQUEST_STATUS.get(r["status"], r["status"]),
                 "Registre": register_label(r["register_code"]),
                 "Fiche": r.get("record_summary") or str(r["record_id"])[:8],
-                "Poste": posts.get(r.get("post_id"), ""),
+                "Structure": posts.get(r.get("post_id"), ""),
                 "Demandée par": users.get(r.get("requested_by"), ""),
                 "Motif": r["reason"],
                 "Commentaire": r.get("review_comment") or "",

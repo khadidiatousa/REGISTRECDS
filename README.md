@@ -8,10 +8,10 @@ enfants malades 0–14 ans, enfants sains 0–59 mois, CREN, décès, laboratoir
 
 | Rôle | Affectation requise | Droits |
 |---|---|---|
-| Administrateur | — | Crée, modifie et supprime tous les comptes, programmes et postes ; consulte tous les registres (lecture seule) et le journal d'audit. |
-| Chef de programme | Programme | Consulte les registres de son programme dans tous les postes ; crée, modifie et supprime les agents de son programme (sur les postes créés par l'admin) ; approuve ou rejette les demandes de suppression de fiches de son programme. |
-| Chef de poste | Poste | Consulte tous les registres de son poste (lecture seule). |
-| Agent de programme | Poste + programme + registres | Saisit et modifie les fiches de son poste ; demande la suppression d'une fiche, effective seulement après approbation du chef de programme. |
+| Administrateur | — | Crée, modifie et supprime tous les comptes, programmes et structures de santé (postes et centres) ; consulte tous les registres (lecture seule) et le journal d'audit. |
+| Chef de programme | Programme | Reçoit automatiquement tous les registres de son programme et les consulte dans toutes les structures ; crée, modifie et supprime les agents de son programme (sur les structures créées par l'admin) ; approuve ou rejette les demandes de suppression de fiches de son programme. |
+| Chef de structure | Poste ou centre | Consulte tous les registres de sa structure (lecture seule). |
+| Agent de programme | Structure + programme + registres | Saisit et modifie les fiches de sa structure ; ses registres sont choisis uniquement parmi ceux de son programme ; demande la suppression d'une fiche, effective seulement après approbation du chef de programme. |
 
 Mots de passe : 8 caractères minimum ; tout mot de passe défini par l'admin ou un chef est provisoire
 et doit être changé à la première connexion.
@@ -59,8 +59,8 @@ initialisation.py       Création / mise à jour du schéma, RLS, audit et compt
 
 1. Se connecter avec le compte administrateur.
 2. Créer les **programmes** et leur rattacher des registres.
-3. Créer les **postes de santé**.
-4. Créer les **comptes** : rôle, poste, programme et, pour les agents, registres attribués.
+3. Créer les **structures de santé** (postes et centres).
+4. Créer les **comptes** : rôle, structure, programme et, pour les agents, registres attribués (parmi ceux du programme).
 
 ## Sécurité
 

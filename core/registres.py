@@ -19,7 +19,7 @@ def records_frame(rows: list[dict], code: str, post_names=None, user_names=None)
         data = row.get("data") or {}
         item = {
             "Date": format_date(row.get("record_date")),
-            "Poste": (post_names or {}).get(row.get("post_id"), ""),
+            "Structure": (post_names or {}).get(row.get("post_id"), ""),
             "Saisi par": (user_names or {}).get(row.get("created_by"), ""),
             "Saisi le": format_datetime(row.get("created_at")),
         }
@@ -68,7 +68,7 @@ def read_only_registers(
     except Exception as exc:
         show_error("Chargement des référentiels impossible.", exc)
         return
-    post_names = {p["id"]: p["name"] for p in posts}
+    post_names = repo.facility_names(posts)
     user_names = {u["id"]: u.get("display_name") or "" for u in users}
 
     col1, col2, col3 = st.columns([2, 1.3, 1.5])
@@ -83,9 +83,9 @@ def read_only_registers(
         if post_filter:
             choices = [None] + [p["id"] for p in posts]
             selected_post = st.selectbox(
-                "Poste de santé",
+                "Structure de santé",
                 choices,
-                format_func=lambda v: "Tous les postes" if v is None else post_names.get(v, v),
+                format_func=lambda v: "Toutes les structures" if v is None else post_names.get(v, v),
                 key=f"{key}_post",
             )
     try:
@@ -99,7 +99,7 @@ def read_only_registers(
     frame = records_frame(rows, code, post_names, user_names)
     m1, m2, m3 = st.columns(3)
     m1.metric("Fiches", len(frame))
-    m2.metric("Postes concernés", frame["Poste"].nunique())
+    m2.metric("Structures concernées", frame["Structure"].nunique())
     m3.metric("Agents de saisie", frame["Saisi par"].nunique())
     search = st.text_input("Rechercher dans les fiches", key=f"{key}_search", placeholder="Nom, adresse, diagnostic…")
     if search:
@@ -148,7 +148,7 @@ def record_form(client: Client, code: str, profile: dict, existing: dict | None 
     default_date = date.fromisoformat(existing["record_date"]) if existing else date.today()
     with st.form(form_key):
         record_date = st.date_input(
-            "Date de l'activité *", value=default_date, format="DD/MM/YYYY", key=f"{form_key}_date"
+            "Date de l'activité *", value=default_date, format="DD/MM/YYYY", key=f"{form_key}__record_date"
         )
         payload = render_fields(spec["fields"], form_key, (existing or {}).get("data"))
         submitted = st.form_submit_button(
@@ -177,7 +177,7 @@ def agent_workspace(client: Client, profile: dict) -> None:
     code = st.selectbox("Registre", codes, format_func=lambda c: REGISTERS[c]["label"], key="agent_code")
     tab_new, tab_list, tab_requests = st.tabs([
         ":material/add_circle: Nouvelle fiche",
-        ":material/list: Fiches du poste",
+        ":material/list: Fiches de ma structure",
         ":material/pending_actions: Mes demandes de suppression",
     ])
 
@@ -197,7 +197,7 @@ def agent_workspace(client: Client, profile: dict) -> None:
         if not rows:
             st.info("Aucune fiche enregistrée pour ce registre.")
             return
-        frame = records_frame(rows, code).drop(columns=["Poste", "Saisi par"])
+        frame = records_frame(rows, code).drop(columns=["Structure", "Saisi par"])
         st.caption(f"{len(rows)} fiche(s) — 500 plus récentes affichées.")
         table(frame)
 
