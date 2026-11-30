@@ -113,10 +113,13 @@ def fetch_records(
     start: date | None = None,
     end: date | None = None,
     limit: int = MAX_RECORDS_DISPLAYED,
+    created_by: str | None = None,
 ) -> list[dict]:
     query = client.table(table_name(code)).select("id,post_id,created_by,record_date,data,created_at")
     if post_id:
         query = query.eq("post_id", post_id)
+    if created_by:
+        query = query.eq("created_by", created_by)
     if start:
         query = query.gte("record_date", start.isoformat())
     if end:

@@ -187,7 +187,7 @@ def agent_workspace(client: Client, profile: dict) -> None:
         code = st.selectbox(
             "Registre de travail", codes, format_func=lambda c: REGISTERS[c]["label"], key="agent_code"
         )
-    tab_new, tab_list = st.tabs([":material/add_circle: Nouvelle fiche", ":material/list: Fiches de ma structure"])
+    tab_new, tab_list = st.tabs([":material/add_circle: Nouvelle fiche", ":material/list: Mes fiches"])
 
     with tab_new:
         st.caption("Les champs marqués * sont obligatoires. Les autres peuvent rester vides.")
@@ -195,16 +195,16 @@ def agent_workspace(client: Client, profile: dict) -> None:
 
     with tab_list:
         try:
-            rows = repo.fetch_records(client, code, post_id=profile["post_id"], limit=500)
+            rows = repo.fetch_records(client, code, post_id=profile["post_id"], created_by=profile["id"], limit=500)
         except Exception as exc:
             show_error("Historique indisponible.", exc)
             return
         if not rows:
-            st.info("Aucune fiche enregistrée pour ce registre.")
+            st.info("Vous n'avez encore enregistré aucune fiche dans ce registre.", icon=":material/info:")
             return
         frame = records_frame(rows, code).drop(columns=["Structure", "Saisi par"])
         with st.container(border=True):
-            section_title("Fiches enregistrées", f"{len(rows)} fiche(s) — les 500 plus récentes sont affichées")
+            section_title("Mes fiches", f"{len(rows)} fiche(s) saisie(s) par vous — les 500 plus récentes sont affichées")
             table(frame)
 
         section_title("Modifier ou supprimer une fiche")

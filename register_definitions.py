@@ -109,7 +109,7 @@ REGISTERS = {
         ]
       },
       {
-        "label": "Observations (traumatismes, circonstances, etc.)",
+        "label": "Observations",
         "key": "observations",
         "type": "textarea"
       }

@@ -11,7 +11,7 @@ enfants malades 0–14 ans, enfants sains 0–59 mois, CREN, décès, laboratoir
 | Administrateur | — | Crée, modifie et supprime tous les comptes, programmes et structures de santé (postes et centres) ; consulte tous les registres (lecture seule) et le journal d'audit. |
 | Chef de programme | Programme | Reçoit automatiquement tous les registres de son programme et les consulte dans toutes les structures ; crée, modifie et supprime les agents de son programme (sur les structures créées par l'admin) |
 | Chef de structure | Poste ou centre | Consulte tous les registres de sa structure (lecture seule). |
-| Agent de programme | Structure + programme + registres | Saisit, modifie et supprime les fiches de sa structure ; ses registres sont choisis uniquement parmi ceux de son programme. |
+| Agent de programme | Structure + programme + registres | Saisit, consulte, modifie et supprime uniquement ses propres fiches (il ne voit pas celles des autres agents) ; ses registres sont choisis uniquement parmi ceux de son programme. |
 
 Champs numériques : nombres entiers uniquement.
 

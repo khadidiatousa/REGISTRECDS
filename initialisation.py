@@ -312,6 +312,7 @@ def initialiser_tables():
                     USING (
                         public.current_user_role() = 'agent_programme'
                         AND post_id = public.current_user_post_id()
+                        AND created_by = auth.uid()
                         AND public.user_has_register_access({})
                     );
                 """).format(sql.Identifier(table_name), sql.Literal(code)))
@@ -323,6 +324,7 @@ def initialiser_tables():
                         public.current_user_role() = 'agent_programme'
                         AND created_by = auth.uid()
                         AND post_id = public.current_user_post_id()
+                        AND created_by = auth.uid()
                         AND public.user_has_register_access({})
                     );
                 """).format(sql.Identifier(table_name), sql.Literal(code)))
@@ -333,22 +335,26 @@ def initialiser_tables():
                     USING (
                         public.current_user_role() = 'agent_programme'
                         AND post_id = public.current_user_post_id()
+                        AND created_by = auth.uid()
                         AND public.user_has_register_access({})
                     )
                     WITH CHECK (
                         public.current_user_role() = 'agent_programme'
                         AND post_id = public.current_user_post_id()
+                        AND created_by = auth.uid()
                         AND public.user_has_register_access({})
                     );
                 """).format(sql.Identifier(table_name), sql.Literal(code), sql.Literal(code)))
 
-                # L'agent supprime directement les fiches de sa structure (tracé dans audit_logs).
+                # Chaque agent ne voit, ne modifie et ne supprime que ses propres fiches
+                # (suppressions tracées dans audit_logs).
                 cursor.execute(sql.SQL("""
                     CREATE POLICY register_delete_agent ON public.{}
                     FOR DELETE TO authenticated
                     USING (
                         public.current_user_role() = 'agent_programme'
                         AND post_id = public.current_user_post_id()
+                        AND created_by = auth.uid()
                         AND public.user_has_register_access({})
                     );
                 """).format(sql.Identifier(table_name), sql.Literal(code)))
