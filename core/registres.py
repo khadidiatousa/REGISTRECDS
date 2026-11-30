@@ -7,8 +7,8 @@ from supabase import Client
 
 from core import repository as repo
 from core.auth import admin_client
-from core.forms import is_empty_payload, render_fields
-from core.ui import csv_download, flash, format_date, format_datetime, show_error, table
+from core.forms import is_empty_payload, render_fields, to_integer
+from core.ui import csv_download, flash, format_date, format_datetime, kpi_cards, section_title, show_error, table
 from register_definitions import REGISTERS
 
 
@@ -29,6 +29,8 @@ def records_frame(rows: list[dict], code: str, post_names=None, user_names=None)
                 value = "Oui" if value else "Non"
             elif field.get("type") == "date":
                 value = format_date(value)
+            elif field.get("type") == "number":
+                value = to_integer(value)
             item[field["label"]] = "" if value is None else value
         item["Référence"] = str(row.get("id", ""))[:8]
         out.append(item)
@@ -71,7 +73,8 @@ def read_only_registers(
     post_names = repo.facility_names(posts)
     user_names = {u["id"]: u.get("display_name") or "" for u in users}
 
-    col1, col2, col3 = st.columns([2, 1.3, 1.5])
+    filters = st.container(border=True)
+    col1, col2, col3 = filters.columns([2, 1.3, 1.5])
     with col1:
         code = st.selectbox(
             "Registre", codes, format_func=lambda c: REGISTERS[c]["label"], key=f"{key}_code"
@@ -94,19 +97,25 @@ def read_only_registers(
         show_error("Lecture des fiches impossible.", exc)
         return
     if not rows:
-        st.info("Aucune fiche trouvée pour ces critères.")
+        st.info("Aucune fiche trouvée pour ces critères.", icon=":material/search_off:")
         return
     frame = records_frame(rows, code, post_names, user_names)
-    m1, m2, m3 = st.columns(3)
-    m1.metric("Fiches", len(frame))
-    m2.metric("Structures concernées", frame["Structure"].nunique())
-    m3.metric("Agents de saisie", frame["Saisi par"].nunique())
-    search = st.text_input("Rechercher dans les fiches", key=f"{key}_search", placeholder="Nom, adresse, diagnostic…")
-    if search:
-        mask = frame.astype(str).apply(lambda col: col.str.contains(search, case=False, regex=False)).any(axis=1)
-        frame = frame[mask]
-    table(frame)
-    csv_download(frame, f"{code}_{date.today().isoformat()}.csv", key=f"{key}_csv")
+    kpi_cards([
+        ("📄", len(frame), "Fiches", "teal"),
+        ("🏥", frame["Structure"].nunique(), "Structures concernées", "blue"),
+        ("👤", frame["Saisi par"].nunique(), "Agents de saisie", "violet"),
+    ])
+    with st.container(border=True):
+        c_search, c_export = st.columns([4, 1], vertical_alignment="bottom")
+        search = c_search.text_input(
+            "Rechercher", key=f"{key}_search", placeholder="🔎 Nom, adresse, diagnostic…", label_visibility="collapsed"
+        )
+        if search:
+            mask = frame.astype(str).apply(lambda col: col.str.contains(search, case=False, regex=False)).any(axis=1)
+            frame = frame[mask]
+        with c_export:
+            csv_download(frame, f"{code}_{date.today().isoformat()}.csv", key=f"{key}_csv")
+        table(frame)
 
 
 def _agent_codes(client: Client, profile: dict) -> list[str]:
@@ -174,19 +183,15 @@ def agent_workspace(client: Client, profile: dict) -> None:
         st.warning("Aucun registre ne vous a été attribué pour votre programme. Contactez l'administrateur.")
         return
 
-    code = st.selectbox("Registre", codes, format_func=lambda c: REGISTERS[c]["label"], key="agent_code")
-    tab_new, tab_list, tab_requests = st.tabs([
-        ":material/add_circle: Nouvelle fiche",
-        ":material/list: Fiches de ma structure",
-        ":material/pending_actions: Mes demandes de suppression",
-    ])
+    with st.container(border=True):
+        code = st.selectbox(
+            "Registre de travail", codes, format_func=lambda c: REGISTERS[c]["label"], key="agent_code"
+        )
+    tab_new, tab_list = st.tabs([":material/add_circle: Nouvelle fiche", ":material/list: Fiches de ma structure"])
 
     with tab_new:
+        st.caption("Les champs marqués * sont obligatoires. Les autres peuvent rester vides.")
         record_form(client, code, profile)
-
-    # Rendu avant l'onglet des fiches, dont le code peut s'interrompre (aucune fiche…).
-    with tab_requests:
-        my_deletion_requests(profile)
 
     with tab_list:
         try:
@@ -198,10 +203,11 @@ def agent_workspace(client: Client, profile: dict) -> None:
             st.info("Aucune fiche enregistrée pour ce registre.")
             return
         frame = records_frame(rows, code).drop(columns=["Structure", "Saisi par"])
-        st.caption(f"{len(rows)} fiche(s) — 500 plus récentes affichées.")
-        table(frame)
+        with st.container(border=True):
+            section_title("Fiches enregistrées", f"{len(rows)} fiche(s) — les 500 plus récentes sont affichées")
+            table(frame)
 
-        st.subheader("Modifier une fiche ou demander sa suppression")
+        section_title("Modifier ou supprimer une fiche")
         by_id = {row["id"]: row for row in rows}
         first_field = REGISTERS[code]["fields"][0]["key"] if REGISTERS[code]["fields"] else None
 
@@ -215,70 +221,15 @@ def agent_workspace(client: Client, profile: dict) -> None:
         selected = by_id[selected_id]
         with st.expander("Modifier cette fiche", icon=":material/edit:"):
             record_form(client, code, profile, selected)
-        with st.expander("Demander la suppression de cette fiche", icon=":material/delete:"):
-            deletion_request_form(code, profile, selected, describe(selected_id))
+        with st.expander("Supprimer cette fiche", icon=":material/delete:"):
+            st.warning("La suppression est définitive. Elle reste tracée dans le journal d'audit.")
+            confirm = st.checkbox("Je confirme la suppression définitive", key=f"agent_confirm_{selected_id}")
+            if st.button("Supprimer", type="primary", disabled=not confirm, key=f"agent_delete_{selected_id}"):
+                try:
+                    repo.delete_record(client, code, selected_id, profile["post_id"])
+                except Exception as exc:
+                    show_error("Suppression impossible.", exc)
+                else:
+                    flash("Fiche supprimée.")
+                    st.rerun()
 
-
-REQUEST_STATUS = {"pending": "En attente", "approved": "Approuvée", "rejected": "Rejetée"}
-
-
-def deletion_request_form(code: str, profile: dict, record: dict, summary: str) -> None:
-    """La suppression d'une fiche est soumise à l'approbation du chef de programme."""
-    admin = admin_client()
-    try:
-        pending = [
-            r for r in repo.list_deletion_requests(admin, program_id=profile["program_id"], status="pending")
-            if r["record_id"] == record["id"] and r["register_code"] == code
-        ]
-    except Exception as exc:
-        show_error("Demandes de suppression indisponibles.", exc)
-        return
-    if pending:
-        st.info("Une demande de suppression est déjà en attente d'approbation pour cette fiche.")
-        return
-    st.caption("La fiche ne sera supprimée qu'après approbation par le chef de programme.")
-    with st.form(f"delete_request_{record['id']}", clear_on_submit=True):
-        reason = st.text_area("Motif de la suppression *", height=80, placeholder="Doublon, erreur de saisie…")
-        submitted = st.form_submit_button("Envoyer la demande", type="primary", icon=":material/send:")
-    if submitted:
-        if not reason.strip():
-            st.error("Le motif est obligatoire.")
-            return
-        try:
-            repo.create_deletion_request(admin, {
-                "register_code": code,
-                "record_id": record["id"],
-                "post_id": profile["post_id"],
-                "program_id": profile["program_id"],
-                "requested_by": profile["id"],
-                "reason": reason.strip(),
-                "record_summary": summary,
-            })
-        except Exception as exc:
-            show_error("Envoi de la demande impossible.", exc)
-        else:
-            flash("Demande de suppression envoyée au chef de programme.")
-            st.rerun()
-
-
-def my_deletion_requests(profile: dict) -> None:
-    try:
-        requests = repo.list_deletion_requests(admin_client(), requested_by=profile["id"])
-    except Exception as exc:
-        show_error("Demandes de suppression indisponibles.", exc)
-        return
-    if not requests:
-        st.info("Vous n'avez envoyé aucune demande de suppression.")
-        return
-    table([
-        {
-            "Envoyée le": format_datetime(r["created_at"]),
-            "Registre": REGISTERS.get(r["register_code"], {}).get("label", r["register_code"]),
-            "Fiche": r.get("record_summary") or str(r["record_id"])[:8],
-            "Motif": r["reason"],
-            "Statut": REQUEST_STATUS.get(r["status"], r["status"]),
-            "Commentaire du chef": r.get("review_comment") or "",
-            "Traitée le": format_datetime(r.get("reviewed_at")),
-        }
-        for r in requests
-    ])

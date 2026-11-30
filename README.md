@@ -9,9 +9,11 @@ enfants malades 0–14 ans, enfants sains 0–59 mois, CREN, décès, laboratoir
 | Rôle | Affectation requise | Droits |
 |---|---|---|
 | Administrateur | — | Crée, modifie et supprime tous les comptes, programmes et structures de santé (postes et centres) ; consulte tous les registres (lecture seule) et le journal d'audit. |
-| Chef de programme | Programme | Reçoit automatiquement tous les registres de son programme et les consulte dans toutes les structures ; crée, modifie et supprime les agents de son programme (sur les structures créées par l'admin) ; approuve ou rejette les demandes de suppression de fiches de son programme. |
+| Chef de programme | Programme | Reçoit automatiquement tous les registres de son programme et les consulte dans toutes les structures ; crée, modifie et supprime les agents de son programme (sur les structures créées par l'admin) |
 | Chef de structure | Poste ou centre | Consulte tous les registres de sa structure (lecture seule). |
-| Agent de programme | Structure + programme + registres | Saisit et modifie les fiches de sa structure ; ses registres sont choisis uniquement parmi ceux de son programme ; demande la suppression d'une fiche, effective seulement après approbation du chef de programme. |
+| Agent de programme | Structure + programme + registres | Saisit, modifie et supprime les fiches de sa structure ; ses registres sont choisis uniquement parmi ceux de son programme. |
+
+Champs numériques : nombres entiers uniquement.
 
 Mots de passe : 8 caractères minimum ; tout mot de passe défini par l'admin ou un chef est provisoire
 et doit être changé à la première connexion.
@@ -69,7 +71,7 @@ initialisation.py       Création / mise à jour du schéma, RLS, audit et compt
   (administration et consultations des chefs) et ne doit jamais être publiée.
 - Un déclencheur empêche de modifier l'auteur, le poste ou la date de création d'une fiche.
 - Chaque création, modification et suppression de fiche est tracée dans `audit_logs` (sans données médicales).
-- Les agents n'ont aucun droit DELETE sur les fiches : les suppressions passent par `deletion_requests`.
+- Les agents suppriment directement les fiches de leur structure (registres attribués uniquement) ; chaque suppression est tracée.
 - Ne jamais versionner `.env`. Voir [TESTS_AVANT_PRODUCTION.md](TESTS_AVANT_PRODUCTION.md) avant toute donnée réelle.
 
 ## Note de migration

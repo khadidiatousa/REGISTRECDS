@@ -14,7 +14,7 @@ import streamlit as st
 from core import repository as repo
 from core.auth import admin_client
 from core.config import MIN_PASSWORD_LENGTH, NONE_LABEL, ROLES, ROLES_NEEDING_POST, ROLES_NEEDING_PROGRAM
-from core.ui import flash, format_datetime, show_error, table
+from core.ui import flash, format_datetime, section_title, show_error, table
 from register_definitions import REGISTERS
 
 
@@ -148,7 +148,7 @@ def user_management(me: dict, program_scope: str | None = None) -> None:
 
     # --- Création ---------------------------------------------------------------------
     scope_key = program_scope or "all"
-    with st.expander("Créer un compte", icon=":material/person_add:"):
+    with st.expander("Nouveau compte", icon=":material/person_add:"):
         if scoped:
             st.caption(
                 f"Le compte sera un agent du programme « {program_label(program_scope)} ». "
@@ -178,7 +178,7 @@ def user_management(me: dict, program_scope: str | None = None) -> None:
                 post_id = c2.selectbox("Structure de santé *", post_options, format_func=post_label)
             else:
                 post_id = None
-            submitted = st.form_submit_button("Créer le compte", type="primary")
+            submitted = st.form_submit_button("Créer le compte", type="primary", icon=":material/person_add:")
         if submitted:
             if not email.strip() or "@" not in email or not display.strip():
                 error = "L'adresse e-mail et le nom complet sont obligatoires."
@@ -211,7 +211,7 @@ def user_management(me: dict, program_scope: str | None = None) -> None:
                     st.rerun()
 
     # --- Liste ------------------------------------------------------------------------
-    st.subheader("Comptes existants")
+    section_title("Comptes existants", f"{len(users)} compte(s)")
     if not users:
         st.info("Aucun compte dans ce périmètre.")
         return
@@ -228,7 +228,7 @@ def user_management(me: dict, program_scope: str | None = None) -> None:
     ])
 
     # --- Modification -----------------------------------------------------------------
-    st.subheader("Modifier un compte")
+    section_title("Modifier un compte")
     by_id = {u["id"]: u for u in users}
     user_id = st.selectbox(
         "Compte", list(by_id),
@@ -268,7 +268,7 @@ def user_management(me: dict, program_scope: str | None = None) -> None:
             new_post = None
         new_password = st.text_input("Nouveau mot de passe provisoire (laisser vide pour ne pas changer)", type="password")
         active = st.toggle("Compte actif", value=bool(target.get("is_active", True)), disabled=is_me)
-        save = st.form_submit_button("Mettre à jour le compte", type="primary")
+        save = st.form_submit_button("Mettre à jour le compte", type="primary", icon=":material/save:")
     if save:
         if not new_name.strip():
             error = "Le nom complet est obligatoire."

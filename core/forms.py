@@ -5,25 +5,14 @@ import streamlit as st
 
 PLACEHOLDER = "Sélectionner…"
 
-# Unités pour lesquelles une valeur décimale est attendue (poids, taille, température…).
-_DECIMAL_MARKERS = ("(kg)", "(cm)", "°c", "température", "poids minimum")
-
-
-def is_decimal(field: dict) -> bool:
-    if "decimal" in field:
-        return bool(field["decimal"])
-    label = field.get("label", "").lower()
-    return any(marker in label for marker in _DECIMAL_MARKERS)
-
-
-def _to_number(value, decimal: bool):
+def to_integer(value) -> int | None:
+    """Tous les champs numériques des registres sont des nombres entiers (sans décimales)."""
     if value in (None, ""):
         return None
     try:
-        number = float(value)
+        return int(round(float(value)))
     except (TypeError, ValueError):
         return None
-    return number if decimal else int(round(number))
 
 
 def _to_date(value) -> date | None:
@@ -45,15 +34,8 @@ def render_field(field: dict, prefix: str, existing: dict | None = None):
     if kind == "textarea":
         return st.text_area(label, value=str(value or ""), key=widget_key, height=80).strip()
     if kind == "number":
-        decimal = is_decimal(field)
         return st.number_input(
-            label,
-            min_value=0.0 if decimal else 0,
-            value=_to_number(value, decimal),
-            step=0.1 if decimal else 1,
-            format="%.1f" if decimal else "%d",
-            placeholder="—",
-            key=widget_key,
+            label, min_value=0, value=to_integer(value), step=1, format="%d", placeholder="—", key=widget_key,
         )
     if kind == "date":
         result = st.date_input(label, value=_to_date(value), format="DD/MM/YYYY", key=widget_key)

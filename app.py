@@ -1,4 +1,4 @@
-"""Point d'entrée Streamlit : connexion puis routage vers l'espace correspondant au rôle."""
+"""Point d'entrée Streamlit : connexion puis navigation dans l'espace correspondant au rôle."""
 import logging
 
 import streamlit as st
@@ -6,50 +6,75 @@ import streamlit as st
 from core.auth import change_own_password, get_client, is_authenticated, load_profile, login, logout
 from core.config import APP_ICON, APP_NAME, MIN_PASSWORD_LENGTH
 from core.ui import flash, footer, inject_css, show_error, show_flash, sidebar_user
+from views import admin, agent, chef_poste, chef_programme
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s : %(message)s")
 
-st.set_page_config(page_title=APP_NAME, page_icon=APP_ICON, layout="wide")
+st.set_page_config(page_title=APP_NAME, page_icon=APP_ICON, layout="wide", initial_sidebar_state="expanded")
 inject_css()
 
-# Espace par rôle : chaque utilisateur ne voit que la page qui lui est destinée.
+# Pages de chaque rôle (regroupées par section dans le menu latéral).
 ROLE_PAGES = {
-    "admin": ("views/admin.py", "Administration", ":material/admin_panel_settings:"),
-    "chef_programme": ("views/chef_programme.py", "Suivi du programme", ":material/monitoring:"),
-    "chef_poste": ("views/chef_poste.py", "Supervision de la structure", ":material/local_hospital:"),
-    "agent_programme": ("views/agent.py", "Saisie des registres", ":material/edit_note:"),
+    "admin": admin.PAGES,
+    "chef_programme": chef_programme.PAGES,
+    "chef_poste": chef_poste.PAGES,
+    "agent_programme": agent.PAGES,
 }
 
 
+def _centered():
+    _, center, _ = st.columns([0.25, 3, 0.25])
+    return center
+
+
 def login_page() -> None:
-    _, center, _ = st.columns([1, 1.2, 1])
-    with center:
-        st.markdown(f"<h1 style='text-align:center'>{APP_ICON}</h1>", unsafe_allow_html=True)
-        st.markdown(f"<h2 style='text-align:center'>{APP_NAME}</h2>", unsafe_allow_html=True)
-        st.caption("Plateforme de gestion et de suivi des registres des postes et centres de santé.")
-        with st.form("login_form"):
-            email = st.text_input("Adresse e-mail", autocomplete="email")
-            password = st.text_input("Mot de passe", type="password", autocomplete="current-password")
-            submitted = st.form_submit_button("Se connecter", type="primary", width="stretch")
-        if submitted:
-            if not email.strip() or not password:
-                st.error("Renseignez votre adresse e-mail et votre mot de passe.")
-            elif login(email, password):
-                st.rerun()
-            else:
-                st.error("Connexion échouée. Vérifiez votre adresse e-mail et votre mot de passe.")
+    with _centered():
+        st.write("")
+        hero, form_col = st.columns([1.1, 1], gap="large")
+        with hero:
+            st.markdown(
+                f"""<div class="rs-login-hero">
+                <div class="rs-login-logo">{APP_ICON}</div>
+                <h1>{APP_NAME}</h1>
+                <p>Plateforme de saisie et de suivi des registres des postes et centres de santé.</p>
+                <ul>
+                  <li>11 registres numériques (CPN, PF, CREN, laboratoire…)</li>
+                  <li>Suivi par programme et par structure</li>
+                  <li>Accès sécurisé selon votre rôle</li>
+                </ul></div>""",
+                unsafe_allow_html=True,
+            )
+        with form_col:
+            st.markdown(
+                '<div class="rs-login-title">Connexion</div>'
+                '<div class="rs-login-sub">Entrez vos identifiants pour accéder à votre espace.</div>',
+                unsafe_allow_html=True,
+            )
+            with st.form("login_form", border=False):
+                email = st.text_input("Adresse e-mail", autocomplete="email", placeholder="nom@exemple.sn")
+                password = st.text_input("Mot de passe", type="password", autocomplete="current-password")
+                submitted = st.form_submit_button("Se connecter", type="primary", width="stretch", icon=":material/login:")
+            if submitted:
+                if not email.strip() or not password:
+                    st.error("Renseignez votre adresse e-mail et votre mot de passe.")
+                elif login(email, password):
+                    st.rerun()
+                else:
+                    st.error("Connexion échouée. Vérifiez votre adresse e-mail et votre mot de passe.")
+            st.caption("Mot de passe oublié ? Contactez votre administrateur ou votre chef de programme.")
         footer()
 
 
 def password_change_page() -> None:
-    _, center, _ = st.columns([1, 1.2, 1])
-    with center:
-        st.markdown("<h2 style='text-align:center'>Nouveau mot de passe</h2>", unsafe_allow_html=True)
-        st.info(
-            "Pour des raisons de sécurité, vous devez remplacer le mot de passe provisoire "
-            "fourni par l'administrateur avant d'accéder à l'application."
+    _, center, _ = st.columns([1, 1.3, 1])
+    with center, st.container(border=True):
+        st.markdown(
+            '<div class="rs-login-title">🔐 Nouveau mot de passe</div>'
+            '<div class="rs-login-sub">Pour votre sécurité, remplacez le mot de passe provisoire '
+            "avant d'accéder à l'application.</div>",
+            unsafe_allow_html=True,
         )
-        with st.form("password_change_form"):
+        with st.form("password_change_form", border=False):
             new = st.text_input(
                 f"Nouveau mot de passe ({MIN_PASSWORD_LENGTH} caractères minimum)",
                 type="password", autocomplete="new-password",
@@ -99,10 +124,18 @@ if profile.get("must_change_password"):
     ).run()
     st.stop()
 
+sections = {}
+first = True
+for section, pages in ROLE_PAGES[role].items():
+    sections[section] = []
+    for func, title, icon in pages:
+        sections[section].append(
+            st.Page(func, title=title, icon=icon, url_path=f"{role}_{func.__name__}", default=first)
+        )
+        first = False
+
+navigation = st.navigation(sections, position="sidebar", expanded=True)
 sidebar_user(profile, logout)
 show_flash()
-
-path, title, icon = ROLE_PAGES[role]
-page = st.Page(path, title=title, icon=icon, default=True)
-st.navigation([page], position="hidden").run()
+navigation.run()
 footer()
