@@ -1,5 +1,5 @@
 """Accès aux données (requêtes Supabase) partagé par les différents espaces."""
-from datetime import date
+from datetime import date, datetime, timezone
 
 from supabase import Client
 
@@ -148,3 +148,69 @@ def list_audit_logs(client: Client, limit: int = 500) -> list[dict]:
         .data
         or []
     )
+
+
+# --- Demandes de suppression (approbation du chef de programme) ---------------------------
+
+_REQUEST_COLUMNS = (
+    "id,register_code,record_id,post_id,program_id,requested_by,reason,record_summary,"
+    "status,reviewed_by,review_comment,reviewed_at,created_at"
+)
+
+
+def list_deletion_requests(
+    client: Client,
+    program_id: str | None = None,
+    requested_by: str | None = None,
+    status: str | None = None,
+    limit: int = 500,
+) -> list[dict]:
+    query = client.table("deletion_requests").select(_REQUEST_COLUMNS)
+    if program_id:
+        query = query.eq("program_id", program_id)
+    if requested_by:
+        query = query.eq("requested_by", requested_by)
+    if status:
+        query = query.eq("status", status)
+    return query.order("created_at", desc=True).limit(limit).execute().data or []
+
+
+def create_deletion_request(client: Client, values: dict) -> None:
+    client.table("deletion_requests").insert({**values, "status": "pending"}).execute()
+
+
+def review_deletion_request(client: Client, request: dict, reviewer_id: str, approve: bool, comment: str) -> None:
+    """Approuve (suppression effective de la fiche) ou rejette une demande en attente."""
+    # 1. Réserver la demande : seule une demande encore « en attente » peut être traitée.
+    result = (
+        client.table("deletion_requests")
+        .update({
+            "status": "approved" if approve else "rejected",
+            "reviewed_by": reviewer_id,
+            "review_comment": comment or None,
+            "reviewed_at": datetime.now(timezone.utc).isoformat(),
+        })
+        .eq("id", request["id"])
+        .eq("status", "pending")
+        .execute()
+    )
+    if not result.data:
+        raise RuntimeError("Cette demande a déjà été traitée.")
+    if not approve:
+        return
+    # 2. Supprimer la fiche ; en cas d'échec, la demande repasse « en attente ».
+    try:
+        client.table(table_name(request["register_code"])).delete().eq("id", request["record_id"]).execute()
+    except Exception:
+        client.table("deletion_requests").update(
+            {"status": "pending", "reviewed_by": None, "review_comment": None, "reviewed_at": None}
+        ).eq("id", request["id"]).execute()
+        raise
+    client.table("audit_logs").insert({
+        "actor_id": reviewer_id,
+        "post_id": request.get("post_id"),
+        "table_name": table_name(request["register_code"]),
+        "record_id": request["record_id"],
+        "action": "DELETE_APPROVED",
+        "details": {"request_id": request["id"], "requested_by": request.get("requested_by")},
+    }).execute()

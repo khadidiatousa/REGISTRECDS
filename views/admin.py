@@ -1,13 +1,15 @@
 """Espace ADMINISTRATEUR : programmes, postes, comptes, consultation et journal d'audit.
 
-L'administrateur ne crée, ne modifie ni ne supprime de fiches de registre.
+L'administrateur ne crée, ne modifie ni ne supprime de fiches de registre : les suppressions
+de fiches sont approuvées par les chefs de programme.
 """
 import pandas as pd
 import streamlit as st
 
 from core import repository as repo
 from core.auth import admin_client, require_role
-from core.config import MIN_PASSWORD_LENGTH, NONE_LABEL, ROLES, ROLES_NEEDING_POST, ROLES_NEEDING_PROGRAM
+from core.comptes import delete_zone, records_count, register_label, user_management
+from core.config import ROLES
 from core.registres import read_only_registers
 from core.ui import flash, format_datetime, page_header, show_error, table
 from register_definitions import REGISTERS
@@ -16,36 +18,6 @@ _, me = require_role("admin")
 admin = admin_client()
 
 page_header("Administration", "Gestion des programmes, des postes de santé et des comptes utilisateurs.")
-
-
-def register_label(code: str) -> str:
-    return REGISTERS[code]["label"]
-
-
-def delete_zone(key: str, label: str, blockers: list[str], on_delete) -> None:
-    """Zone de suppression avec confirmation explicite ; bloquée si des dépendances existent."""
-    with st.expander(f"Supprimer {label}", icon=":material/delete:"):
-        if blockers:
-            st.warning("Suppression impossible : " + " ; ".join(blockers) + ". Désactivez-le plutôt.")
-            return
-        st.warning("Cette suppression est définitive.")
-        confirm = st.checkbox("Je confirme la suppression définitive", key=f"{key}_confirm")
-        if st.button("Supprimer", type="primary", disabled=not confirm, key=f"{key}_delete"):
-            try:
-                on_delete()
-            except Exception as exc:
-                show_error("Suppression impossible.", exc)
-            else:
-                flash("Suppression effectuée.")
-                st.rerun()
-
-
-def records_count(column: str, value: str) -> int:
-    """Nombre total de fiches (tous registres) liées à un poste ou à un auteur."""
-    total = 0
-    for code in REGISTERS:
-        total += admin.table(repo.table_name(code)).select("id", count="exact").eq(column, value).limit(1).execute().count or 0
-    return total
 
 
 try:
@@ -226,181 +198,8 @@ with tab_posts:
 
 
 # --- Utilisateurs -------------------------------------------------------------------------
-def validate_assignment(role: str, post_id, program_id, codes: list[str]) -> str | None:
-    if role in ROLES_NEEDING_POST and not post_id:
-        return "Ce rôle nécessite un poste de santé."
-    if role in ROLES_NEEDING_PROGRAM and not program_id:
-        return "Ce rôle nécessite un programme."
-    if role == "agent_programme":
-        if not codes:
-            return "Attribuez au moins un registre à cet agent."
-        allowed = set(repo.program_register_codes(admin, program_id))
-        outside = [register_label(c) for c in codes if c not in allowed]
-        if outside:
-            return "Registres non rattachés au programme choisi : " + ", ".join(outside)
-    return None
-
-
-def normalized_assignment(role: str, post_id, program_id) -> dict:
-    """N'enregistre que les affectations utiles au rôle."""
-    return {
-        "post_id": post_id if role in ROLES_NEEDING_POST else None,
-        "program_id": program_id if role in ROLES_NEEDING_PROGRAM else None,
-    }
-
-
-post_options = [None] + [p["id"] for p in posts]
-program_options = [None] + [p["id"] for p in programs]
-
-
-def post_label(value) -> str:
-    return NONE_LABEL if value is None else post_names.get(value, value)
-
-
-def program_label(value) -> str:
-    return NONE_LABEL if value is None else program_names.get(value, value)
-
-
 with tab_users:
-    with st.expander("Créer un compte", icon=":material/person_add:"):
-        st.caption(
-            "Le poste est requis pour les chefs de poste et les agents ; le programme pour les chefs de programme "
-            "et les agents. Les registres d'un agent doivent appartenir à son programme."
-        )
-        with st.form("admin_create_user"):
-            c1, c2 = st.columns(2)
-            email = c1.text_input("Adresse e-mail *")
-            display = c2.text_input("Nom complet *")
-            password = c1.text_input(
-                f"Mot de passe provisoire * ({MIN_PASSWORD_LENGTH} caractères minimum)", type="password",
-                help="L'utilisateur devra le remplacer lors de sa première connexion.",
-            )
-            role = c2.selectbox("Rôle *", list(ROLES), format_func=ROLES.get)
-            post_id = c1.selectbox("Poste de santé", post_options, format_func=post_label)
-            program_id = c2.selectbox("Programme", program_options, format_func=program_label)
-            codes = st.multiselect("Registres attribués (agents uniquement)", list(REGISTERS), format_func=register_label)
-            submitted = st.form_submit_button("Créer le compte", type="primary")
-        if submitted:
-            error = None
-            if not email.strip() or "@" not in email or not display.strip():
-                error = "L'adresse e-mail et le nom complet sont obligatoires."
-            elif len(password) < MIN_PASSWORD_LENGTH:
-                error = f"Le mot de passe doit contenir au moins {MIN_PASSWORD_LENGTH} caractères."
-            else:
-                error = validate_assignment(role, post_id, program_id, codes)
-            if error:
-                st.error(error)
-            else:
-                uid = None
-                try:
-                    created = admin.auth.admin.create_user({
-                        "email": email.strip().lower(), "password": password, "email_confirm": True,
-                        "user_metadata": {"display_name": display.strip()},
-                    })
-                    uid = created.user.id
-                    admin.table("profiles").upsert({
-                        "id": uid, "display_name": display.strip(), "role": role, "is_active": True,
-                        "must_change_password": True,
-                        **normalized_assignment(role, post_id, program_id),
-                    }).execute()
-                    repo.set_user_registers(admin, uid, codes if role == "agent_programme" else [])
-                    flash("Compte créé.")
-                    st.rerun()
-                except Exception as exc:
-                    if uid:  # Évite un compte d'authentification orphelin sans profil.
-                        try:
-                            admin.auth.admin.delete_user(uid)
-                        except Exception:
-                            pass
-                    show_error("Création du compte impossible (adresse déjà utilisée ?).", exc)
-
-    st.subheader("Comptes existants")
-    table([
-        {
-            "Nom": u.get("display_name") or "",
-            "Rôle": ROLES.get(u.get("role"), u.get("role")),
-            "Poste": post_names.get(u.get("post_id"), ""),
-            "Programme": program_names.get(u.get("program_id"), ""),
-            "Statut": "Actif" if u["is_active"] else "Désactivé",
-            "Créé le": format_datetime(u.get("created_at")),
-        }
-        for u in users
-    ])
-
-    if users:
-        st.subheader("Modifier un compte")
-        user_id = st.selectbox(
-            "Compte", [u["id"] for u in users],
-            format_func=lambda v: f"{user_names.get(v) or 'Sans nom'} — {ROLES.get(next(u['role'] for u in users if u['id'] == v), '')}",
-            key="edit_user_choice",
-        )
-        target = next(u for u in users if u["id"] == user_id)
-        current_codes = repo.user_register_codes(admin, user_id)
-        with st.form(f"admin_edit_user_{user_id}"):
-            c1, c2 = st.columns(2)
-            new_name = c1.text_input("Nom complet *", value=target.get("display_name") or "")
-            new_role = c2.selectbox(
-                "Rôle *", list(ROLES), format_func=ROLES.get,
-                index=list(ROLES).index(target["role"]) if target.get("role") in ROLES else 0,
-            )
-            new_post = c1.selectbox(
-                "Poste affecté", post_options, format_func=post_label,
-                index=post_options.index(target.get("post_id")) if target.get("post_id") in post_options else 0,
-            )
-            new_program = c2.selectbox(
-                "Programme affecté", program_options, format_func=program_label,
-                index=program_options.index(target.get("program_id")) if target.get("program_id") in program_options else 0,
-            )
-            new_codes = st.multiselect(
-                "Registres attribués (agents uniquement)", list(REGISTERS),
-                default=current_codes, format_func=register_label,
-            )
-            new_password = st.text_input(
-                "Nouveau mot de passe provisoire (laisser vide pour ne pas changer)", type="password"
-            )
-            active = st.toggle("Compte actif", value=bool(target.get("is_active", True)))
-            save = st.form_submit_button("Mettre à jour le compte", type="primary")
-        if save:
-            error = validate_assignment(new_role, new_post, new_program, new_codes)
-            if not new_name.strip():
-                error = "Le nom complet est obligatoire."
-            elif user_id == me["id"] and (not active or new_role != "admin"):
-                error = "Vous ne pouvez ni désactiver votre propre compte ni retirer votre rôle d'administrateur."
-            elif new_password and len(new_password) < MIN_PASSWORD_LENGTH:
-                error = f"Le mot de passe doit contenir au moins {MIN_PASSWORD_LENGTH} caractères."
-            if error:
-                st.error(error)
-            else:
-                try:
-                    admin.table("profiles").update({
-                        "display_name": new_name.strip(), "role": new_role, "is_active": active,
-                        **normalized_assignment(new_role, new_post, new_program),
-                    }).eq("id", user_id).execute()
-                    repo.set_user_registers(admin, user_id, new_codes if new_role == "agent_programme" else [])
-                    if new_password:
-                        admin.auth.admin.update_user_by_id(user_id, {"password": new_password})
-                        # Mot de passe défini par l'admin = provisoire, sauf pour son propre compte.
-                        if user_id != me["id"]:
-                            admin.table("profiles").update({"must_change_password": True}).eq("id", user_id).execute()
-                    flash("Compte mis à jour.")
-                    st.rerun()
-                except Exception as exc:
-                    show_error("Modification du compte impossible.", exc)
-
-        blockers = []
-        if user_id == me["id"]:
-            blockers.append("vous ne pouvez pas supprimer votre propre compte")
-        else:
-            try:
-                n_records = records_count("created_by", user_id)
-            except Exception:
-                n_records = 0
-            if n_records:
-                blockers.append(f"{n_records} fiche(s) saisie(s) par ce compte")
-        delete_zone(
-            f"del_user_{user_id}", "ce compte", blockers,
-            lambda: admin.auth.admin.delete_user(user_id),
-        )
+    user_management(me)
 
 # --- Registres (lecture seule) ------------------------------------------------------------
 with tab_registers:
@@ -411,7 +210,10 @@ with tab_registers:
 with tab_audit:
     st.caption("500 dernières opérations sur les fiches (le contenu médical n'est pas copié dans le journal).")
     labels_by_table = {"reg_" + c: register_label(c) for c in REGISTERS}
-    actions = {"INSERT": "Création", "UPDATE": "Modification", "DELETE": "Suppression"}
+    actions = {
+        "INSERT": "Création", "UPDATE": "Modification", "DELETE": "Suppression",
+        "DELETE_APPROVED": "Suppression approuvée",
+    }
     try:
         logs = repo.list_audit_logs(admin)
     except Exception as exc:

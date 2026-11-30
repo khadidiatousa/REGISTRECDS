@@ -22,6 +22,6 @@ ROLES = {
 ROLES_NEEDING_POST = ("chef_poste", "agent_programme")
 ROLES_NEEDING_PROGRAM = ("chef_programme", "agent_programme")
 
-MIN_PASSWORD_LENGTH = 14
+MIN_PASSWORD_LENGTH = 8
 MAX_RECORDS_DISPLAYED = 5000
 NONE_LABEL = "— Aucun —"

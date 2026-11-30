@@ -224,6 +224,30 @@ def initialiser_tables():
                 END;
                 $$;
 
+                -- Demandes de suppression de fiches, soumises à l'approbation du chef de programme.
+                CREATE TABLE IF NOT EXISTS public.deletion_requests (
+                    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                    register_code TEXT NOT NULL,
+                    record_id UUID NOT NULL,
+                    post_id UUID REFERENCES public.posts(id) ON DELETE SET NULL,
+                    program_id UUID REFERENCES public.programs(id) ON DELETE CASCADE,
+                    requested_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+                    reason TEXT NOT NULL,
+                    record_summary TEXT,
+                    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+                    reviewed_by UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+                    review_comment TEXT,
+                    reviewed_at TIMESTAMPTZ,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS deletion_requests_one_pending
+                    ON public.deletion_requests (register_code, record_id) WHERE status = 'pending';
+                CREATE INDEX IF NOT EXISTS deletion_requests_program_status
+                    ON public.deletion_requests (program_id, status);
+                ALTER TABLE public.deletion_requests ENABLE ROW LEVEL SECURITY;
+                REVOKE ALL ON public.deletion_requests FROM anon, authenticated;
+                GRANT ALL ON public.deletion_requests TO service_role;
+
                 -- Empêche de réattribuer une fiche (auteur, poste, date de création) lors d'une modification.
                 CREATE OR REPLACE FUNCTION public.protect_register_row()
                 RETURNS TRIGGER LANGUAGE plpgsql SET search_path = ''
@@ -320,20 +344,13 @@ def initialiser_tables():
                     );
                 """).format(sql.Identifier(table_name), sql.Literal(code), sql.Literal(code)))
 
+                # Pas de politique DELETE : un agent ne supprime jamais directement une fiche.
+                # La suppression passe par une demande approuvée par le chef de programme.
                 cursor.execute(sql.SQL("""
-                    CREATE POLICY register_delete_agent ON public.{}
-                    FOR DELETE TO authenticated
-                    USING (
-                        public.current_user_role() = 'agent_programme'
-                        AND post_id = public.current_user_post_id()
-                        AND public.user_has_register_access({})
-                    );
-                """).format(sql.Identifier(table_name), sql.Literal(code)))
-
-                cursor.execute(sql.SQL("""
-                    GRANT SELECT, INSERT, UPDATE, DELETE ON public.{} TO authenticated;
+                    REVOKE DELETE ON public.{} FROM authenticated;
+                    GRANT SELECT, INSERT, UPDATE ON public.{} TO authenticated;
                     GRANT ALL ON public.{} TO service_role;
-                """).format(sql.Identifier(table_name), sql.Identifier(table_name)))
+                """).format(sql.Identifier(table_name), sql.Identifier(table_name), sql.Identifier(table_name)))
 
                 print(f"Table et politiques configurées : {table_name}")
 
@@ -364,8 +381,8 @@ def creer_administrateur():
         user_id = existing.id
         print("Compte administrateur Auth déjà existant.")
     else:
-        if len(ADMIN_PASSWORD) < 14:
-            raise RuntimeError("ADMIN_PASSWORD doit contenir au moins 14 caractères pour créer le compte.")
+        if len(ADMIN_PASSWORD) < 8:
+            raise RuntimeError("ADMIN_PASSWORD doit contenir au moins 8 caractères pour créer le compte.")
         result = sb.auth.admin.create_user({
             "email": ADMIN_EMAIL.strip().lower(),
             "password": ADMIN_PASSWORD,

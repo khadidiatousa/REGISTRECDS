@@ -8,10 +8,13 @@ enfants malades 0–14 ans, enfants sains 0–59 mois, CREN, décès, laboratoir
 
 | Rôle | Affectation requise | Droits |
 |---|---|---|
-| Administrateur | — | Gère programmes, postes, comptes ; consulte tous les registres (lecture seule) et le journal d'audit. |
-| Chef de programme | Programme | Consulte les registres de son programme dans tous les postes (lecture seule). |
+| Administrateur | — | Crée, modifie et supprime tous les comptes, programmes et postes ; consulte tous les registres (lecture seule) et le journal d'audit. |
+| Chef de programme | Programme | Consulte les registres de son programme dans tous les postes ; crée, modifie et supprime les agents de son programme (sur les postes créés par l'admin) ; approuve ou rejette les demandes de suppression de fiches de son programme. |
 | Chef de poste | Poste | Consulte tous les registres de son poste (lecture seule). |
-| Agent de programme | Poste + programme + registres | Saisit, modifie et supprime les fiches de son poste, pour les registres attribués **et** rattachés à son programme. |
+| Agent de programme | Poste + programme + registres | Saisit et modifie les fiches de son poste ; demande la suppression d'une fiche, effective seulement après approbation du chef de programme. |
+
+Mots de passe : 8 caractères minimum ; tout mot de passe défini par l'admin ou un chef est provisoire
+et doit être changé à la première connexion.
 
 ## Structure
 
@@ -21,6 +24,7 @@ core/
   config.py             Variables d'environnement et constantes
   auth.py               Clients Supabase, session, contrôle des rôles
   repository.py         Requêtes de données
+  comptes.py            Gestion des comptes (admin et chef de programme)
   forms.py              Génération des formulaires à partir des définitions
   registres.py          Vues de consultation et de saisie
   ui.py                 Composants d'interface communs
@@ -41,7 +45,7 @@ initialisation.py       Création / mise à jour du schéma, RLS, audit et compt
 2. Copier `.env.example` vers `.env` et renseigner :
    - `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` (Supabase › Project Settings › API) ;
    - `SUPABASE_DB_URL` (Supabase › Project Settings › Database › Connection string URI) ;
-   - `ADMIN_EMAIL`, `ADMIN_PASSWORD` (14 caractères minimum), `ADMIN_NAME`.
+   - `ADMIN_EMAIL`, `ADMIN_PASSWORD` (8 caractères minimum), `ADMIN_NAME`.
 3. Initialiser la base (idempotent, à relancer après chaque mise à jour du code) :
    ```powershell
    python initialisation.py
@@ -65,6 +69,7 @@ initialisation.py       Création / mise à jour du schéma, RLS, audit et compt
   (administration et consultations des chefs) et ne doit jamais être publiée.
 - Un déclencheur empêche de modifier l'auteur, le poste ou la date de création d'une fiche.
 - Chaque création, modification et suppression de fiche est tracée dans `audit_logs` (sans données médicales).
+- Les agents n'ont aucun droit DELETE sur les fiches : les suppressions passent par `deletion_requests`.
 - Ne jamais versionner `.env`. Voir [TESTS_AVANT_PRODUCTION.md](TESTS_AVANT_PRODUCTION.md) avant toute donnée réelle.
 
 ## Note de migration
