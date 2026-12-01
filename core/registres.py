@@ -153,7 +153,11 @@ def _save_record(client: Client, code: str, profile: dict, record_date, payload,
 
 def record_form(client: Client, code: str, profile: dict, existing: dict | None = None) -> None:
     spec = REGISTERS[code]
-    form_key = f"form_{code}_{existing['id'] if existing else 'new'}"
+    # Pour une nouvelle fiche, la clé du formulaire change après chaque enregistrement :
+    # Streamlit recrée alors tous les champs, vides, prêts pour la saisie suivante.
+    nonce_key = f"_new_form_nonce_{code}"
+    nonce = st.session_state.get(nonce_key, 0)
+    form_key = f"form_{code}_{existing['id']}" if existing else f"form_{code}_new_{nonce}"
     default_date = date.fromisoformat(existing["record_date"]) if existing else date.today()
     with st.form(form_key):
         record_date = st.date_input(
@@ -166,10 +170,12 @@ def record_form(client: Client, code: str, profile: dict, existing: dict | None 
             icon=":material/save:",
         )
     if submitted and _save_record(client, code, profile, record_date, payload, existing):
-        # Réinitialise les champs du formulaire avant de recharger la page.
+        # Oublie les valeurs saisies et, pour une nouvelle fiche, passe à un formulaire vierge.
         for widget_key in [k for k in st.session_state if str(k).startswith(form_key)]:
             del st.session_state[widget_key]
-        flash("Fiche mise à jour." if existing else "Fiche enregistrée.")
+        if not existing:
+            st.session_state[nonce_key] = nonce + 1
+        flash("Fiche mise à jour." if existing else "Fiche enregistrée. Le formulaire est prêt pour une nouvelle saisie.")
         st.rerun()
 
 
